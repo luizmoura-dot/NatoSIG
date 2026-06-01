@@ -1,0 +1,282 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="UTF-8">
+<title>Consulta de Setores Fiscais</title>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/proj4js/2.9.2/proj4.js"></script>
+<script src="https://unpkg.com/@turf/turf@6/turf.min.js"></script>
+
+<style>
+
+body{
+    font-family: Arial, sans-serif;
+    margin: 30px;
+}
+
+input{
+    width: 500px;
+    padding: 8px;
+}
+
+button{
+    padding: 8px 15px;
+}
+
+#resultado{
+    margin-top: 20px;
+    border: 1px solid #ccc;
+    padding: 15px;
+}
+
+</style>
+</head>
+<body>
+
+<h2>Consulta de Setores Fiscais</h2>
+
+<input
+    type="text"
+    id="endereco"
+    placeholder="Digite o endereço">
+
+<button onclick="buscarSetores()">
+    Buscar
+</button>
+
+<div id="resultado">
+    Carregando GeoJSON...
+</div>
+
+<script>
+
+let setores = null;
+
+fetch("geoportal_setor_fiscal_gsc.geojson")
+.then(res => res.json())
+.then(data => {
+
+    setores = data;
+
+    document.getElementById("resultado").innerHTML =
+        `GeoJSON carregado com ${data.features.length} setores.`;
+
+})
+.catch(() => {
+
+    document.getElementById("resultado").innerHTML =
+        "Erro ao carregar GeoJSON.";
+
+});
+
+
+function distanciaPoligono(x, y, feature){
+
+    let menor = Infinity;
+
+    const coords =
+        feature.geometry.coordinates[0];
+
+    for(const coord of coords){
+
+        const dx = coord[0] - x;
+        const dy = coord[1] - y;
+
+        const distancia =
+            Math.sqrt(dx * dx + dy * dy);
+
+        if(distancia < menor){
+
+            menor = distancia;
+
+        }
+
+    }
+
+    return menor;
+
+}
+
+
+async function buscarSetores(){
+
+    if(!setores){
+
+        alert("GeoJSON ainda não carregado.");
+        return;
+
+    }
+
+    const endereco =
+        document.getElementById("endereco").value.trim();
+
+    if(endereco === ""){
+
+        alert("Digite um endereço.");
+        return;
+
+    }
+
+    document.getElementById("resultado").innerHTML =
+        "Consultando endereço...";
+
+    try{
+
+        const resposta = await fetch(
+            `https://nominatim.openstreetmap.org/search?format=json&limit=1&q=${encodeURIComponent(endereco)}`
+        );
+
+        const dados = await resposta.json();
+
+        if(dados.length === 0){
+
+            document.getElementById("resultado").innerHTML =
+                "Endereço não encontrado.";
+
+            return;
+
+        }
+
+        const lat =
+            parseFloat(dados[0].lat);
+
+        const lon =
+            parseFloat(dados[0].lon);
+
+        const utm = proj4(
+            "EPSG:4326",
+            "+proj=utm +zone=23 +south +datum=SIRGAS2000 +units=m +no_defs",
+            [lon, lat]
+        );
+
+        const x = utm[0];
+        const y = utm[1];
+
+        const ponto =
+            turf.point([x, y]);
+
+        const raio = 700;
+
+        const setoresEncontrados = [];
+
+        for(const feature of setores.features){
+
+            let distancia;
+
+            try{
+
+                if(
+                    turf.booleanPointInPolygon(
+                        ponto,
+                        feature
+                    )
+                ){
+
+                    distancia = 0;
+
+                }
+                else{
+
+                    distancia =
+                        distanciaPoligono(
+                            x,
+                            y,
+                            feature
+                        );
+
+                }
+
+                if(distancia <= raio){
+
+                    setoresEncontrados.push({
+
+                        setor:
+                            feature.properties.cd_setor_fiscal,
+
+                        distancia:
+                            Math.round(distancia)
+
+                    });
+
+                }
+
+            }
+            catch(erro){
+
+                // ignora erros de geometria
+
+            }
+
+        }
+
+        setoresEncontrados.sort(
+            (a, b) =>
+                a.distancia - b.distancia
+        );
+
+        let html = `
+            <h3>Resultado</h3>
+
+            <strong>Endereço:</strong>
+            ${endereco}
+            <br><br>
+
+            <strong>Latitude:</strong>
+            ${lat}
+            <br>
+
+            <strong>Longitude:</strong>
+            ${lon}
+            <br><br>
+
+            <strong>Raio:</strong>
+            ${raio} metros
+            <br><br>
+        `;
+
+        if(setoresEncontrados.length === 0){
+
+            html +=
+                "Nenhum setor encontrado.";
+
+        }
+        else{
+
+            html += `
+                <strong>
+                Setores encontrados:
+                ${setoresEncontrados.length}
+                </strong>
+                <br><br>
+            `;
+
+            for(const item of setoresEncontrados){
+
+                html += `
+                    Setor Fiscal:
+                    <strong>${item.setor}</strong>
+                    (${item.distancia} m)
+                    <br>
+                `;
+
+            }
+
+        }
+
+        document.getElementById("resultado").innerHTML =
+            html;
+
+    }
+    catch(erro){
+
+        document.getElementById("resultado").innerHTML =
+            "Erro durante a consulta.";
+
+    }
+
+}
+
+</script>
+
+</body>
+</html>
